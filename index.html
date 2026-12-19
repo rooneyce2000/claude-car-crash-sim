@@ -99,6 +99,7 @@
       <dt></dt><dd class="a" id="peakG"></dd>
       <dt>Crash time</dt><dd id="crashT"></dd>
       <dt>Max crush</dt><dd id="crushOut"></dd>
+      <dt>Driver injury</dt><dd id="injuryOut"></dd>
     </dl>
     <div id="status"></div>
 
@@ -134,9 +135,9 @@
     <table>
       <thead>
         <tr><th>Trial</th><th>Front-end length (m)</th><th>Mass (kg)</th><th>Stiffness (kN/m)</th>
-            <th>Peak force (kN)</th><th>Peak accel. (m/s²)</th><th>Peak accel. (g)</th><th>Crash time (ms)</th><th>Max crush (m)</th><th>Fully crushed?</th></tr>
+            <th>Peak force (kN)</th><th>Peak accel. (m/s²)</th><th>Peak accel. (g)</th><th>Crash time (ms)</th><th>Max crush (m)</th><th>Fully crushed?</th><th>Driver injury</th></tr>
       </thead>
-      <tbody id="tbody"><tr><td class="empty" colspan="10">Click “Save trial” to record a design here.</td></tr></tbody>
+      <tbody id="tbody"><tr><td class="empty" colspan="11">Click “Save trial” to record a design here.</td></tr></tbody>
     </table>
   </div>
 </section>
@@ -146,6 +147,7 @@
   If the car isn't stopped before the front end is crushed all the way, the much stiffer passenger cabin
   takes over and the force spikes. A small elastic spring-back makes the car rebound slightly.
   Graphs show the size (magnitude) of the force and acceleration. Both point backward, away from the wall.
+  Driver injury is a simplified classroom rating based on peak acceleration: under 30 g none likely, 30–50 g minor, 50–80 g serious, over 80 g (or a crushed cabin) severe.
 </footer>
 
 <script>
@@ -211,6 +213,8 @@ function update() {
   $('peakG').textContent = `≈ ${fmt(current.Amax / G, 1)} g`;
   $('crashT').textContent = `${fmt(current.tEnd * 1000)} ms`;
   $('crushOut').textContent = `${current.xmax.toFixed(2)} m`;
+  const inj = injury(current);
+  $('injuryOut').textContent = inj.label; $('injuryOut').style.color = inj.color;
   const st = $('status');
   if (current.bottomed) {
     st.className = 'bad';
@@ -246,15 +250,73 @@ function roundRect(ctx, x, y, w, h, r) {
   ctx.lineTo(x, y + r); ctx.quadraticCurveTo(x, y, x + r, y); ctx.closePath();
 }
 
-// ---------- Car drawing ----------
+// ---------- Driver injury (simplified classroom rating) ----------
+function injury(res) {
+  const g = res.Amax / G, intr = res.xmax - res.L;
+  if (g >= 80 || intr > 0.05) return { level: 3, label: 'Severe injury', short: 'Severe', color: '#b91c1c' };
+  if (g >= 50) return { level: 2, label: 'Serious injury', short: 'Serious', color: '#c2410c' };
+  if (g >= 30) return { level: 1, label: 'Minor injury', short: 'Minor', color: '#a16207' };
+  return { level: 0, label: 'No injury likely', short: 'None likely', color: '#15803d' };
+}
+
+function drawStar(ctx, x, y, r) {
+  ctx.beginPath();
+  for (let i = 0; i < 10; i++) {
+    const a = -Math.PI / 2 + i * Math.PI / 5, rr = i % 2 ? r * 0.45 : r;
+    i ? ctx.lineTo(x + rr * Math.cos(a), y + rr * Math.sin(a)) : ctx.moveTo(x + rr * Math.cos(a), y + rr * Math.sin(a));
+  }
+  ctx.closePath(); ctx.fillStyle = '#facc15'; ctx.fill(); ctx.strokeStyle = '#a16207'; ctx.lineWidth = 1; ctx.stroke();
+}
+
+// Cartoon face looking to the right. mood: calm | brace | none | minor | serious | severe
+function drawFace(ctx, cx, cy, r, mood) {
+  ctx.strokeStyle = '#1f2937'; ctx.fillStyle = '#1f2937'; ctx.lineWidth = Math.max(1.3, r * 0.12); ctx.lineCap = 'round';
+  const eyes = [cx + 0.15 * r, cx + 0.6 * r], ey = cy - 0.15 * r, mx = cx + 0.4 * r, my = cy + 0.42 * r;
+  for (const ex of eyes) {
+    ctx.beginPath();
+    if (mood === 'brace') { ctx.moveTo(ex - 0.13 * r, ey); ctx.lineTo(ex + 0.13 * r, ey); ctx.stroke(); }
+    else if (mood === 'serious' || mood === 'severe') {
+      for (let a = 0; a < 4 * Math.PI; a += 0.25) { const rr = 0.18 * r * a / (4 * Math.PI); ctx.lineTo(ex + rr * Math.cos(a), ey + rr * Math.sin(a)); }
+      ctx.stroke();
+    } else { ctx.arc(ex, ey, 0.09 * r, 0, Math.PI * 2); ctx.fill(); }
+  }
+  ctx.beginPath();
+  if (mood === 'brace') { ctx.arc(mx, my - 0.05 * r, 0.13 * r, 0, Math.PI * 2); ctx.stroke(); }
+  else if (mood === 'calm' || mood === 'none') { ctx.arc(mx, my - 0.2 * r, 0.25 * r, 0.2 * Math.PI, 0.8 * Math.PI); ctx.stroke(); }
+  else if (mood === 'severe') { ctx.arc(mx, my + 0.12 * r, 0.22 * r, 1.2 * Math.PI, 1.8 * Math.PI); ctx.stroke(); }
+  else {
+    for (let i = 0; i <= 6; i++) { const xx = mx - 0.22 * r + 0.44 * r * i / 6, yy = my - 0.05 * r + (i % 2 ? -1 : 1) * (mood === 'serious' ? 0.06 : 0.02) * r; i ? ctx.lineTo(xx, yy) : ctx.moveTo(xx, yy); }
+    ctx.stroke();
+  }
+  // bandages (cartoon, no blood)
+  if (mood === 'severe') {
+    ctx.strokeStyle = '#ffffff'; ctx.lineWidth = r * 0.28; ctx.lineCap = 'butt';
+    ctx.beginPath(); ctx.arc(cx, cy, r * 0.84, Math.PI * 1.08, Math.PI * 1.92); ctx.stroke();
+    ctx.strokeStyle = '#d1d5db'; ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.arc(cx, cy, r * 0.84, Math.PI * 1.08, Math.PI * 1.92); ctx.stroke();
+  }
+  if (mood === 'minor' || mood === 'serious' || mood === 'severe') {
+    ctx.save(); ctx.translate(cx + 0.25 * r, cy - 0.62 * r); ctx.rotate(-0.4);
+    ctx.fillStyle = '#fde2c4'; ctx.strokeStyle = '#c2a383'; ctx.lineWidth = 1;
+    ctx.fillRect(-0.32 * r, -0.1 * r, 0.64 * r, 0.2 * r); ctx.strokeRect(-0.32 * r, -0.1 * r, 0.64 * r, 0.2 * r);
+    ctx.rotate(Math.PI / 2);
+    ctx.fillRect(-0.32 * r, -0.1 * r, 0.64 * r, 0.2 * r); ctx.strokeRect(-0.32 * r, -0.1 * r, 0.64 * r, 0.2 * r);
+    ctx.restore();
+  }
+}
+
+// ---------- Car drawing (car faces RIGHT, toward the barrier) ----------
 function drawCar(state) {
   const { ctx, w, h } = prep(carCanvas);
   const p = current;
+  const inj = injury(p);
   const groundY = h - 36;
   const barrierPx = w - 64;
   const s = Math.min(150, (barrierPx - 30) / 5.4, (groundY - 78) / 1.9);   // pixels per metre
   const X = mx => barrierPx + mx * s;
   const Y = my => groundY - my * s;
+  const poly = pts => { ctx.beginPath(); pts.forEach(([a, b], i) => i ? ctx.lineTo(X(a), Y(b)) : ctx.moveTo(X(a), Y(b))); ctx.closePath(); };
+  const line = (x1, y1, x2, y2) => { ctx.beginPath(); ctx.moveTo(X(x1), Y(y1)); ctx.lineTo(X(x2), Y(y2)); ctx.stroke(); };
 
   // ground
   ctx.fillStyle = '#e5e7eb'; ctx.fillRect(0, groundY, w, h - groundY);
@@ -281,59 +343,101 @@ function drawCar(state) {
   const rear = tip - (TRUNK_LEN + cabinLen + frontLen);
   const cabinStart = rear + TRUNK_LEN, cabinFront = cabinStart + cabinLen;
   const clear = 0.22, bodyH = 0.55 + 0.25 * massF, roofH = 0.5 + 0.3 * massF, wheelR = 0.31 + 0.05 * massF;
+  const beltY = clear + bodyH;
+  const BODY = '#2563eb', TRIM = '#1e40af';
+
+  // driver pose
+  const lean = state.lean || 0, ang = lean * 0.5;
+  const hipX = cabinFront - 1.12, hipY = beltY - 0.1;
+  const tl = (beltY + roofH * 0.48 - 0.11) - hipY - 0.03;
+  const shX = hipX + tl * Math.sin(ang), shY = hipY + tl * Math.cos(ang);
+  const hr = 0.11, hX = hipX + (tl + hr + 0.02) * Math.sin(ang), hY = hipY + (tl + hr + 0.02) * Math.cos(ang);
+  const wheelX = cabinFront - 0.62, wheelY = beltY + 0.12;
 
   ctx.save(); ctx.beginPath(); ctx.rect(0, 0, barrierPx, h); ctx.clip();
 
-  // roof + windows
-  const beltY = clear + bodyH;
-  ctx.fillStyle = '#1d4ed8';
-  ctx.beginPath();
-  ctx.moveTo(X(cabinStart + 0.1), Y(beltY)); ctx.lineTo(X(cabinStart + 0.5), Y(beltY + roofH));
-  ctx.lineTo(X(cabinFront - 0.75), Y(beltY + roofH)); ctx.lineTo(X(cabinFront - 0.05), Y(beltY));
-  ctx.closePath(); ctx.fill();
-  ctx.fillStyle = '#bfdbfe';
-  const inset = 0.08, mid = (cabinStart + cabinFront) / 2 - 0.1;
-  ctx.beginPath();
-  ctx.moveTo(X(cabinStart + 0.28), Y(beltY + 0.02)); ctx.lineTo(X(cabinStart + 0.56), Y(beltY + roofH - inset));
-  ctx.lineTo(X(mid - 0.05), Y(beltY + roofH - inset)); ctx.lineTo(X(mid - 0.05), Y(beltY + 0.02)); ctx.closePath(); ctx.fill();
-  ctx.beginPath();
-  ctx.moveTo(X(mid + 0.05), Y(beltY + 0.02)); ctx.lineTo(X(mid + 0.05), Y(beltY + roofH - inset));
-  ctx.lineTo(X(cabinFront - 0.8), Y(beltY + roofH - inset)); ctx.lineTo(X(cabinFront - 0.25), Y(beltY + 0.02)); ctx.closePath(); ctx.fill();
+  // roof: short sloped rear window at the back (left), long sloped windshield at the front (right)
+  ctx.fillStyle = BODY;
+  poly([[cabinStart + 0.02, beltY - 0.02], [cabinStart + 0.42, beltY + roofH], [cabinFront - 0.9, beltY + roofH], [cabinFront - 0.05, beltY - 0.02]]);
+  ctx.fill();
+  const inset = 0.07, mid = cabinFront - 1.45;
+  const rearWin = [[cabinStart + 0.2, beltY + 0.02], [cabinStart + 0.47, beltY + roofH - inset], [mid - 0.04, beltY + roofH - inset], [mid - 0.04, beltY + 0.02]];
+  const frontWin = [[mid + 0.04, beltY + 0.02], [mid + 0.04, beltY + roofH - inset], [cabinFront - 0.93, beltY + roofH - inset], [cabinFront - 0.2, beltY + 0.02]];
+  ctx.fillStyle = '#bfdbfe'; poly(rearWin); ctx.fill(); poly(frontWin); ctx.fill();
 
-  // front crumple zone
+  // driver (cartoon crash-test dummy) seen through the front window
+  ctx.save(); poly(frontWin); ctx.clip();
+  ctx.fillStyle = '#6b7280';
+  roundRect(ctx, X(hipX - 0.2), Y(beltY + roofH * 0.6), 0.1 * s, (roofH * 0.6 + 0.1) * s, 0.04 * s); ctx.fill();   // seat back
+  ctx.lineCap = 'round';
+  ctx.strokeStyle = '#374151'; ctx.lineWidth = 0.035 * s;                      // steering column
+  line(wheelX, wheelY, cabinFront - 0.3, beltY - 0.05);
+  ctx.strokeStyle = '#ea580c'; ctx.lineWidth = 0.2 * s; line(hipX, hipY, shX, shY);            // torso
+  ctx.strokeStyle = '#c2410c'; ctx.lineWidth = 0.065 * s; line(shX, shY - 0.03, wheelX - 0.02, wheelY + 0.02); // arm
+  ctx.strokeStyle = '#374151'; ctx.lineWidth = 0.03 * s;                       // seat belt
+  line(shX - 0.07, shY + 0.02, hipX + 0.08, hipY + 0.06);
+  ctx.strokeStyle = '#111827'; ctx.lineWidth = 0.035 * s;                      // steering wheel (side view)
+  ctx.beginPath(); ctx.ellipse(X(wheelX), Y(wheelY), 0.035 * s, 0.17 * s, 0.35, 0, Math.PI * 2); ctx.stroke();
+  if (state.airbag > 0) {
+    ctx.fillStyle = '#f8fafc'; ctx.strokeStyle = '#cbd5e1'; ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.ellipse(X(wheelX - 0.1), Y(wheelY + 0.12), 0.15 * state.airbag * s, 0.2 * state.airbag * s, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+  }
+  ctx.fillStyle = '#fcd34d'; ctx.strokeStyle = '#a16207'; ctx.lineWidth = 1.5;   // head
+  ctx.beginPath(); ctx.arc(X(hX), Y(hY), hr * s, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+  const mood = state.face === 'after' ? ['none', 'minor', 'serious', 'severe'][inj.level] : (state.face || 'calm');
+  drawFace(ctx, X(hX), Y(hY), hr * s, mood);
+  ctx.restore();
+
+  // window pillars
+  ctx.strokeStyle = BODY; ctx.lineWidth = 0.08 * s; ctx.lineCap = 'butt';
+  line(mid, beltY, mid, beltY + roofH - 0.02);
+
+  // front end (hood) = crumple zone, colored by stiffness
   if (frontLen > 0.002) {
-    const zTop = clear + bodyH * 0.82, zBot = clear + 0.04;
-    const cf = Math.min(1, crush / p.L);
-    const amp = 0.07 * cf;
+    const cfr = Math.min(1, crush / p.L), amp = 0.06 * cfr;
+    const hoodBack = beltY - 0.03, hoodFront = beltY - 0.15, zBot = clear + 0.06;
+    const nose = Math.min(0.14, frontLen * 0.35), n = 10;
     const soft = [254, 215, 170], hard = [153, 27, 27];
     ctx.fillStyle = mix(soft, hard, stiffF);
     ctx.beginPath();
-    const n = 10;
-    ctx.moveTo(X(cabinFront), Y(zBot));
-    for (let i = 0; i <= n; i++) ctx.lineTo(X(cabinFront + frontLen * i / n), Y(zBot - (i % 2 ? amp : 0)));
-    for (let i = n; i >= 0; i--) ctx.lineTo(X(cabinFront + frontLen * i / n), Y(zTop + (i % 2 ? amp : 0)));
+    for (let i = 0; i <= n; i++) {
+      const xx = cabinFront + (frontLen - nose) * i / n, yy = hoodBack + (hoodFront - hoodBack) * i / n - (i % 2 ? amp : 0);
+      i ? ctx.lineTo(X(xx), Y(yy)) : ctx.moveTo(X(xx), Y(yy));
+    }
+    ctx.quadraticCurveTo(X(tip), Y(hoodFront), X(tip), Y(hoodFront - Math.min(0.12, nose)));
+    ctx.lineTo(X(tip), Y(zBot + 0.02));
+    for (let i = n; i >= 0; i--) ctx.lineTo(X(cabinFront + frontLen * i / n), Y(zBot + (i % 2 ? amp : 0)));
     ctx.closePath(); ctx.fill();
     ctx.strokeStyle = '#7f1d1d'; ctx.lineWidth = 1.5; ctx.stroke();
     // spring
     ctx.strokeStyle = stiffF > 0.5 ? '#fef2f2' : '#7c2d12';
-    ctx.lineWidth = 1.5 + 3.5 * stiffF;
+    ctx.lineWidth = 1.5 + 3.5 * stiffF; ctx.lineCap = 'round';
     ctx.beginPath();
-    const coils = 6, ym = (zTop + zBot) / 2, ya = (zTop - zBot) * 0.3;
+    const coils = 6, ym = (hoodFront + zBot) / 2, ya = (hoodFront - zBot) * 0.28;
     ctx.moveTo(X(cabinFront), Y(ym));
-    for (let i = 1; i < coils * 2; i++) ctx.lineTo(X(cabinFront + frontLen * i / (coils * 2)), Y(ym + (i % 2 ? ya : -ya)));
-    ctx.lineTo(X(tip), Y(ym)); ctx.stroke();
+    for (let i = 1; i < coils * 2; i++) ctx.lineTo(X(cabinFront + (frontLen - 0.02) * i / (coils * 2)), Y(ym + (i % 2 ? ya : -ya)));
+    ctx.lineTo(X(tip - 0.02), Y(ym)); ctx.stroke();
+    // headlight
+    if (frontLen > 0.12) {
+      ctx.fillStyle = '#fde047'; ctx.strokeStyle = '#a16207'; ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.ellipse(X(tip - 0.06), Y(hoodFront - 0.07), 0.05 * s, 0.035 * s, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    }
   }
 
-  // lower body (trunk + cabin)
-  ctx.fillStyle = '#2563eb';
-  roundRect(ctx, X(rear), Y(beltY), X(cabinFront) - X(rear), (bodyH) * s, 0.12 * s); ctx.fill();
-  // door line + mass label
-  ctx.strokeStyle = '#1e40af'; ctx.lineWidth = 1.5;
-  ctx.beginPath(); ctx.moveTo(X(mid), Y(beltY)); ctx.lineTo(X(mid), Y(clear + 0.08)); ctx.stroke();
+  // lower body: trunk (back, left) + passenger cabin
+  ctx.fillStyle = BODY;
+  roundRect(ctx, X(rear), Y(beltY), X(cabinFront) - X(rear), bodyH * s, 0.14 * s); ctx.fill();
+  ctx.strokeStyle = TRIM; ctx.lineWidth = 1.5;
+  line(mid, beltY, mid, clear + 0.08);                          // door seam
+  line(cabinStart + 0.12, beltY, cabinStart + 0.12, clear + 0.1); // rear door edge
+  ctx.fillStyle = TRIM;
+  ctx.fillRect(X(mid + 0.12), Y(beltY - 0.1), 0.14 * s, 0.035 * s);             // door handles
+  ctx.fillRect(X(cabinStart + 0.3), Y(beltY - 0.1), 0.14 * s, 0.035 * s);
+  poly([[cabinFront - 0.32, beltY + 0.02], [cabinFront - 0.18, beltY + 0.12], [cabinFront - 0.12, beltY + 0.02]]); ctx.fill(); // side mirror
+  ctx.fillStyle = '#ef4444'; ctx.fillRect(X(rear), Y(beltY - 0.06), 0.07 * s, 0.13 * s);     // tail light (back)
+  ctx.fillStyle = '#111827'; ctx.fillRect(X(rear), Y(clear + 0.26), 0.06 * s, 0.16 * s);     // rear bumper
   ctx.fillStyle = '#fff'; ctx.font = `700 ${Math.max(12, Math.round(0.2 * s))}px system-ui, sans-serif`; ctx.textAlign = 'center';
-  ctx.fillText(`${fmt(p.m)} kg`, X(mid), Y(clear + bodyH * 0.42));
-  // rear light
-  ctx.fillStyle = '#ef4444'; ctx.fillRect(X(rear), Y(beltY - 0.08), 0.06 * s, 0.14 * s);
+  ctx.fillText(`${fmt(p.m)} kg`, X((rear + 0.7 + mid) / 2 + 0.05), Y(clear + bodyH * 0.62));
 
   // cabin intrusion
   if (intr > 0.002) {
@@ -345,7 +449,7 @@ function drawCar(state) {
     ctx.lineTo(X(cabinFront), Y(clear)); ctx.closePath(); ctx.fill();
   }
 
-  // bumper
+  // front bumper
   ctx.fillStyle = '#111827';
   ctx.fillRect(X(tip) - 0.07 * s, Y(clear + 0.32), 0.07 * s, 0.24 * s);
 
@@ -354,11 +458,20 @@ function drawCar(state) {
     ctx.fillStyle = '#111827'; ctx.beginPath(); ctx.arc(X(wx), Y(wheelR), wheelR * s, 0, Math.PI * 2); ctx.fill();
     ctx.fillStyle = '#d1d5db'; ctx.beginPath(); ctx.arc(X(wx), Y(wheelR), wheelR * s * 0.45, 0, Math.PI * 2); ctx.fill();
   }
+
+  // dizzy stars for serious / severe
+  if (state.face === 'after' && inj.level >= 2) {
+    const sr = Math.max(5, 0.05 * s);
+    for (let i = 0; i < 3; i++) {
+      const a = Math.PI * (1.15 + 0.35 * i);
+      drawStar(ctx, X(hX) + Math.cos(a) * hr * s * 1.5, Y(hY) + Math.sin(a) * hr * s * 1.5 - hr * s * 0.3, sr);
+    }
+  }
   ctx.restore();
 
   // dimension label for front end (when not crushed)
   if (crush < 0.001) {
-    const yy = Y(clear + bodyH * 0.82) - 16;
+    const yy = Y(beltY) - 14;
     ctx.strokeStyle = '#0f766e'; ctx.fillStyle = '#0f766e'; ctx.lineWidth = 1.5;
     ctx.beginPath(); ctx.moveTo(X(cabinFront), yy); ctx.lineTo(X(tip), yy); ctx.stroke();
     for (const [x0, dir] of [[X(cabinFront), 1], [X(tip), -1]]) {
@@ -369,7 +482,7 @@ function drawCar(state) {
     ctx.fillText(`front end ${p.L.toFixed(2)} m`, (X(cabinFront) + X(tip)) / 2, yy - 8);
   }
 
-  // stiffness key + label
+  // labels
   ctx.textAlign = 'left'; ctx.font = '600 13px system-ui, sans-serif'; ctx.fillStyle = '#1f2937';
   ctx.fillText(state.label || '', 12, 22);
   ctx.font = '12px system-ui, sans-serif'; ctx.fillStyle = '#6b7280';
@@ -377,6 +490,10 @@ function drawCar(state) {
   if (intr > 0.002) {
     ctx.fillStyle = '#b91c1c'; ctx.font = '700 13px system-ui, sans-serif';
     ctx.fillText('Passenger cabin crushed!', 12, 58);
+  }
+  if (state.face === 'after') {
+    ctx.textAlign = 'right'; ctx.font = '700 15px system-ui, sans-serif'; ctx.fillStyle = inj.color;
+    ctx.fillText(`Driver: ${inj.label}`, barrierPx - 12, 22);
   }
 }
 
@@ -482,7 +599,7 @@ function drawGraphs(upto) {
 }
 
 function drawAll() {
-  drawCar({ pos: -0.35, crush: 0, label: 'Ready: press “Run crash”' });
+  drawCar({ pos: -0.35, crush: 0, face: 'calm', label: 'Ready: press “Run crash”' });
   drawGraphs(Infinity);
 }
 
@@ -497,17 +614,17 @@ function step(now) {
   if (!anim) return;
   const a = anim, e = now - a.start, res = a.res;
   if (e < APPROACH_MS) {
-    drawCar({ pos: -3.4 + 3.4 * (e / APPROACH_MS), crush: 0, label: `Approaching the wall at ${V0} m/s` });
+    drawCar({ pos: -3.4 + 3.4 * (e / APPROACH_MS), crush: 0, face: 'calm', label: `Approaching the wall at ${V0} m/s` });
     drawGraphs(0);
   } else if (e < APPROACH_MS + CRASH_MS) {
     const tc = (e - APPROACH_MS) / CRASH_MS * a.real;
     const i = Math.min(res.T.length - 1, Math.round(tc / SAMPLE_DT));
     const slow = Math.round(CRASH_MS / 1000 / a.real);
-    drawCar({ pos: res.X[i], crush: res.C[i], label: `Slow motion (${slow}× slower)   t = ${tc.toFixed(3)} s` });
+    drawCar({ pos: res.X[i], crush: res.C[i], face: 'brace', lean: Math.min(1, res.A[i] / (40 * G)), airbag: Math.max(0, Math.min(1, (tc - 0.008) / 0.02)), label: `Slow motion (${slow}× slower)   t = ${tc.toFixed(3)} s` });
     drawGraphs(tc);
   } else {
     const i = res.T.length - 1;
-    drawCar({ pos: res.X[i], crush: res.C[i], label: `After the crash: front end crushed by ${res.xperm.toFixed(2)} m` });
+    drawCar({ pos: res.X[i], crush: res.C[i], face: 'after', label: `After the crash: front end crushed by ${res.xperm.toFixed(2)} m` });
     drawGraphs(Infinity);
     anim = null; return;
   }
@@ -518,22 +635,22 @@ function step(now) {
 function saveTrial() {
   const r = current;
   const trial = trials.length + 1;
-  trials.push({ trial, L: r.L, m: r.m, k: r.k / 1000, F: r.Fmax / 1000, A: r.Amax, g: r.Amax / G, t: r.tEnd * 1000, crush: r.xmax, bottomed: r.bottomed });
+  trials.push({ trial, L: r.L, m: r.m, k: r.k / 1000, F: r.Fmax / 1000, A: r.Amax, g: r.Amax / G, t: r.tEnd * 1000, crush: r.xmax, bottomed: r.bottomed, inj: injury(r) });
   ghost = Object.assign({}, r, { trial });
   renderTable();
   if (!anim) drawGraphs(Infinity);
 }
 function rowCells(d) {
-  return [d.trial, d.L.toFixed(2), fmt(d.m), fmt(d.k), fmt(d.F), fmt(d.A), fmt(d.g, 1), fmt(d.t), d.crush.toFixed(2), d.bottomed ? 'Yes' : 'No'];
+  return [d.trial, d.L.toFixed(2), fmt(d.m), fmt(d.k), fmt(d.F), fmt(d.A), fmt(d.g, 1), fmt(d.t), d.crush.toFixed(2), d.bottomed ? 'Yes' : 'No', d.inj.short];
 }
 function renderTable() {
   const tb = $('tbody');
-  if (!trials.length) { tb.innerHTML = '<tr><td class="empty" colspan="10">Click “Save trial” to record a design here.</td></tr>'; return; }
+  if (!trials.length) { tb.innerHTML = '<tr><td class="empty" colspan="11">Click “Save trial” to record a design here.</td></tr>'; return; }
   tb.innerHTML = trials.map(d => '<tr>' + rowCells(d).map((c, i) =>
-    `<td${i === 9 && d.bottomed ? ' class="yes"' : ''}>${c}</td>`).join('') + '</tr>').join('');
+    `<td${i === 9 && d.bottomed ? ' class="yes"' : ''}${i === 10 ? ` style="color:${d.inj.color};font-weight:700"` : ''}>${c}</td>`).join('') + '</tr>').join('');
 }
 function copyTable() {
-  const head = ['Trial', 'Front-end length (m)', 'Mass (kg)', 'Stiffness (kN/m)', 'Peak force (kN)', 'Peak accel (m/s^2)', 'Peak accel (g)', 'Crash time (ms)', 'Max crush (m)', 'Fully crushed?'];
+  const head = ['Trial', 'Front-end length (m)', 'Mass (kg)', 'Stiffness (kN/m)', 'Peak force (kN)', 'Peak accel (m/s^2)', 'Peak accel (g)', 'Crash time (ms)', 'Max crush (m)', 'Fully crushed?', 'Driver injury'];
   const tsv = [head, ...trials.map(d => rowCells(d).map(String).map(s => s.replace(/,/g, '')))].map(r => r.join('\t')).join('\n');
   const btn = $('copyBtn');
   const done = () => { btn.textContent = 'Copied!'; setTimeout(() => btn.textContent = 'Copy table', 1500); };
